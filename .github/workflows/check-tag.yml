@@ -1,0 +1,117 @@
+name: Gated tag
+
+on:
+  schedule:
+    # custom: off-the-hour monthly cron, per maintainer preference
+    - cron: '17 4 1 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: gated-tag
+  cancel-in-progress: false
+
+jobs:
+  tag-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    env:
+      # renovate: datasource=github-releases depName=orhun/git-cliff
+      CLIFF_VERSION: v2.14.2
+    steps:
+      - name: Checkout the default branch with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Same first-party install as git-cliff.yml (org allowlists, checksum verify)
+      - name: Install git-cliff
+        run: |
+          set -euo pipefail
+          ver="${CLIFF_VERSION#v}"
+          name="git-cliff-${ver}-x86_64-unknown-linux-gnu.tar.gz"
+          base="https://github.com/orhun/git-cliff/releases/download/${CLIFF_VERSION}"
+          curl -sLo "$name" "$base/$name"
+          curl -sLo "$name.sha512" "$base/$name.sha512"
+          sha512sum --check --strict "$name.sha512"
+          tar xzf "$name"
+          sudo mv "git-cliff-${ver}/git-cliff" /usr/local/bin/
+          git-cliff --version
+
+      - name: Check required tests on the candidate SHA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "Candidate: $CANDIDATE_SHA"
+          # custom: the repo's required test set is the Build and test battery
+          ok="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow=e2e.yml --branch main --commit "${CANDIDATE_SHA}" --json conclusion \
+            --jq '[.[] | select(.conclusion == "success")] | length')"
+          if [ "${ok:-0}" -lt 1 ]; then
+            echo "::error::Build and test did not succeed on ${CANDIDATE_SHA} -- not releasing"
+            exit 1
+          fi
+
+      - name: Compute the next version and its notes
+        env:
+          GITHUB_REPO: ${{ github.repository }}  # enables the GitHub integration
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          git-cliff --unreleased --bump --strip all > RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+          VERSION="$(git-cliff --bumped-version)"
+          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+
+      - name: Tag the tested revision
+        if: env.VERSION != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${VERSION}"
+          case "$version" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) version="v${version}" ;;
+          esac
+          echo "TAG_NAME=${version}" >> "${GITHUB_ENV}"
+          if [ ! -s RELEASE_NOTES.md ]; then
+            echo "No eligible changes to release"
+            exit 0
+          fi
+          if gh release view "${version}" >/dev/null 2>&1; then
+            echo "Release ${version} already exists; nothing to do"
+            exit 0
+          fi
+          if git rev-parse -q --verify "refs/tags/${version}" >/dev/null 2>&1; then
+            echo "Tag ${version} already exists; retry with the publish workflow"
+            exit 0
+          fi
+          # Recheck: the default branch must not have moved while we gated
+          git fetch origin main
+          if [ "$(git rev-parse origin/main)" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Default branch moved during the run -- not tagging"
+            exit 1
+          fi
+          # Annotated tag carries the notes durably. gh token cannot push git
+          # objects over https here, so create the tag object then the ref via API.
+          tag_oid="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags" \
+            -f tag="${version}" \
+            -F message="$(cat RELEASE_NOTES.md)" \
+            -f object="$(git rev-parse HEAD)" \
+            -f type=commit --jq .sha)"
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/${version}" -f sha="${tag_oid}"
+
+      - name: Publish
+        if: env.TAG_NAME != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run publish.yml --ref main -f "tag=${TAG_NAME}"

@@ -1,0 +1,55 @@
+name: Publish release
+
+# Dispatched by gated-tag.yml, or manually to resume delivery of one tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v1.2.3)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Validate the tag
+        run: |
+          set -euo pipefail
+          case "${TAG}" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::Invalid release tag: ${TAG}"; exit 1 ;;
+          esac
+
+      - name: Create the GitHub release from the annotated tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            if [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ]; then
+              # The draft is machine-owned; the published release replaces it.
+              gh release delete "${TAG}" --yes
+            else
+              echo "Release ${TAG} already published; nothing to publish"
+              exit 0
+            fi
+          fi
+          gh release create "${TAG}" --verify-tag --title "${TAG}" --notes-from-tag
+
+      - name: Ship the container image from the tested tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run release.yml --ref "${TAG}"
