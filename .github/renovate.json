@@ -3,6 +3,8 @@
   "extends": [
     "github>rancher/renovate-config#release"
   ],
+  "semanticCommits": "enabled",
+  "automerge": true,
   "baseBranchPatterns": [
     "main"
   ],
