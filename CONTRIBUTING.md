@@ -24,7 +24,7 @@ Add to the script that matches the level of the change, and keep scripts hermeti
 
 ## Commit conventions
 
-Commits and pull request titles follow the Conventional Commits format (e.g. `feat: add X`, `fix(scope): correct Y`); CI lints them.
+Commits and pull request titles follow the Conventional Commits format (e.g. `feat: add X`, `fix(scope): correct Y`); CI lints them. Pull request titles become release notes entries, so write them for users to read.
 
 ## Pull request process
 
