@@ -22,6 +22,10 @@ There is no test framework; tests are plain bash scripts in `test/`:
 
 Add to the script that matches the level of the change, and keep scripts hermetic apart from the documented exceptions (Docker runtime, k3d cluster, and k3d's install script in CI).
 
+## Commit conventions
+
+Commits and pull request titles follow the Conventional Commits format (e.g. `feat: add X`, `fix(scope): correct Y`); CI lints them.
+
 ## Pull request process
 
 1. Open a pull request against `main`.
