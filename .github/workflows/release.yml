@@ -3,7 +3,8 @@ name: Release
 on:
   push:
     tags:
-      - '*'
+      - '*' # custom: tag still triggers this for manually pushed tags
+  workflow_dispatch: # custom: invoked by publish.yml to ship the image from a gated tag
 permissions:
   contents: read
   packages: write
