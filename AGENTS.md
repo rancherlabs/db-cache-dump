@@ -16,3 +16,4 @@
 - The image ships sqlite3 from SLE BCI packages and runs it via `chroot` through `package/bin/safe-sqlite-copy.sh`; do not replace this with a downloaded static sqlite binary (see HACKING.md for why).
 - Snapshots always use `VACUUM INTO`, never plain `cp` of a live database (see HACKING.md).
 - Design notes live in HACKING.md; consult it before changing `package/`.
+- Write commit messages and PR titles in the Conventional Commits format (e.g. `feat: add X`, `fix(scope): correct Y`); CI lints them.
